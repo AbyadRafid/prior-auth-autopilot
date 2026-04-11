@@ -1,0 +1,7 @@
+anthropic
+requests
+flask
+python-dotenv
+mcp[cli]
+uvicorn
+starlette
