@@ -295,8 +295,26 @@ def list_covered_codes() -> str:
 
 import uvicorn
 import os
+from starlette.routing import Route
+from starlette.responses import JSONResponse
+from starlette.applications import Starlette
 
-app = mcp.streamable_http_app()
+async def health(request):
+    return JSONResponse({"status": "ok", "service": "prior-auth-denial-prevention"})
+
+mcp_app = mcp.streamable_http_app()
+
+routes = [
+    Route("/health", health),
+    Route("/", health),
+]
+
+from starlette.routing import Mount
+app = Starlette(routes=[
+    Route("/health", health),
+    Route("/", health),
+    Mount("/mcp", app=mcp_app),
+])
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
