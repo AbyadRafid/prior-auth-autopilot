@@ -1,1 +1,1 @@
-from mcp_server import *
+from app import *
