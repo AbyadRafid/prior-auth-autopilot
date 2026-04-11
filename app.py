@@ -293,16 +293,20 @@ def list_covered_codes() -> str:
 
 # ── Entry point ───────────────────────────────────────────────────────────────
 
+import uvicorn
+import os
+
+app = mcp.streamable_http_app()
+
 if __name__ == "__main__":
-    print("Starting Prior Auth Denial Prevention MCP Server...")
-    print("Tools: evaluate_prior_auth | generate_auth_letter | get_policy_info | list_covered_codes")
-    print("Waiting for tool calls from Prompt Opinion platform...")
-    import uvicorn
-    app = mcp.streamable_http_app()
+    port = int(os.environ.get("PORT", 8080))
+    print(f"Starting Prior Auth Denial Prevention MCP Server...")
+    print(f"Tools: evaluate_prior_auth | generate_auth_letter | get_policy_info | list_covered_codes")
+    print(f"Waiting for tool calls from Prompt Opinion platform...")
     uvicorn.run(
-    app,
-    host="0.0.0.0",
-    port=int(os.environ.get("PORT", 8000)),
-    forwarded_allow_ips="*",
-    proxy_headers=True,
-)
+        app,
+        host="0.0.0.0",
+        port=port,
+        proxy_headers=True,
+        forwarded_allow_ips="*",
+    )
