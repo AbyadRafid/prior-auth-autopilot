@@ -1,6 +1,6 @@
 """
 Prior Authorization Denial Prevention Engine
-Flask-based MCP Server — reliable deployment version
+JSON-RPC 2.0 MCP Server — Prompt Opinion compatible
 """
 
 import json
@@ -17,147 +17,169 @@ load_dotenv()
 app = Flask(__name__)
 engine = PriorAuthCriteriaEngine()
 
-# ── Health check ──────────────────────────────────────────────────────────────
+TOOLS = [
+    {
+        "name": "evaluate_prior_auth",
+        "description": (
+            "Evaluates a patient record against CMS LCD L38072 criteria "
+            "for MRI Lumbar Spine prior authorization. Returns readiness "
+            "score, gap analysis, and required actions before submission."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "patient_id": {
+                    "type": "string",
+                    "description": "The patient ID to evaluate"
+                },
+                "fhir_base_url": {
+                    "type": "string",
+                    "description": "FHIR server base URL (optional)"
+                },
+                "fhir_token": {
+                    "type": "string",
+                    "description": "FHIR bearer token (optional)"
+                }
+            },
+            "required": ["patient_id"]
+        }
+    },
+    {
+        "name": "generate_auth_letter",
+        "description": (
+            "Generates a clinical prior authorization justification letter "
+            "using Claude AI. ONLY runs if readiness score >= 80. "
+            "Returns a hard stop with required actions if criteria not met."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "patient_id": {
+                    "type": "string",
+                    "description": "The patient ID"
+                },
+                "fhir_base_url": {
+                    "type": "string",
+                    "description": "FHIR server base URL (optional)"
+                },
+                "fhir_token": {
+                    "type": "string",
+                    "description": "FHIR bearer token (optional)"
+                }
+            },
+            "required": ["patient_id"]
+        }
+    },
+    {
+        "name": "get_policy_info",
+        "description": (
+            "Returns CMS LCD L38072 policy details including version, "
+            "source URL, and criteria summary for audit trail purposes."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {}
+        }
+    },
+    {
+        "name": "list_covered_codes",
+        "description": (
+            "Returns all ICD-10 diagnosis codes covered under CMS LCD L38072 "
+            "for MRI Lumbar Spine authorization."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {}
+        }
+    }
+]
 
+
+def jsonrpc_response(id, result):
+    return jsonify({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": result
+    })
+
+
+def jsonrpc_error(id, code, message):
+    return jsonify({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {"code": code, "message": message}
+    })
+
+
+# Health check
 @app.route("/", methods=["GET"])
 @app.route("/health", methods=["GET"])
 def health():
     return jsonify({
         "status": "ok",
         "service": "prior-auth-denial-prevention",
-        "tools": [
-            "evaluate_prior_auth",
-            "generate_auth_letter",
-            "get_policy_info",
-            "list_covered_codes"
-        ]
+        "protocol": "JSON-RPC 2.0 / MCP",
+        "tools": [t["name"] for t in TOOLS]
     })
 
-# ── MCP discovery endpoint ────────────────────────────────────────────────────
 
 @app.route("/mcp", methods=["GET"])
 def mcp_info():
     return jsonify({
         "name": "prior-auth-denial-prevention",
         "version": "1.0.0",
-        "description": (
-            "Prior Authorization Denial Prevention Engine. "
-            "Evaluates patient FHIR data against CMS LCD L38072 criteria "
-            "for MRI Lumbar Spine authorization. Prevents denials by catching "
-            "documentation gaps before submission."
-        ),
-        "tools": [
-            {
-                "name": "evaluate_prior_auth",
-                "description": (
-                    "Evaluates a patient record against CMS LCD L38072 criteria. "
-                    "Returns readiness score, gap analysis, and required actions."
-                ),
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "patient_id": {
-                            "type": "string",
-                            "description": "The patient ID to evaluate"
-                        },
-                        "fhir_base_url": {
-                            "type": "string",
-                            "description": "FHIR server base URL (optional)"
-                        },
-                        "fhir_token": {
-                            "type": "string",
-                            "description": "FHIR bearer token (optional)"
-                        }
-                    },
-                    "required": ["patient_id"]
-                }
-            },
-            {
-                "name": "generate_auth_letter",
-                "description": (
-                    "Generates a clinical justification letter using Claude. "
-                    "Only runs if readiness score >= 80. Returns hard stop if criteria not met."
-                ),
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "patient_id": {
-                            "type": "string",
-                            "description": "The patient ID"
-                        },
-                        "fhir_base_url": {
-                            "type": "string",
-                            "description": "FHIR server base URL (optional)"
-                        },
-                        "fhir_token": {
-                            "type": "string",
-                            "description": "FHIR bearer token (optional)"
-                        }
-                    },
-                    "required": ["patient_id"]
-                }
-            },
-            {
-                "name": "get_policy_info",
-                "description": "Returns CMS LCD L38072 policy details and version for audit trail.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {}
-                }
-            },
-            {
-                "name": "list_covered_codes",
-                "description": "Returns all ICD-10 codes covered under CMS LCD L38072.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {}
-                }
-            }
-        ]
+        "protocol": "JSON-RPC 2.0",
+        "description": "Prior Authorization Denial Prevention Engine"
     })
 
-# ── MCP tool execution endpoint ───────────────────────────────────────────────
 
 @app.route("/mcp", methods=["POST"])
 def mcp_execute():
     data = request.get_json()
     if not data:
-        return jsonify({"error": "No JSON body provided"}), 400
-    print(f"INCOMING REQUEST: {json.dumps(data)}", flush=True)
-    tool_name = data.get("tool") or data.get("name") or data.get("method", "")
-    params = data.get("params") or data.get("arguments") or data.get("input") or {}
+        return jsonrpc_error(None, -32700, "Parse error: no JSON body")
 
-    if tool_name in ("initialize", "ping", "notifications/initialized"):
-        return jsonify({"result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}, "serverInfo": {"name": "prior-auth-denial-prevention", "version": "1.0.0"}}})
-    if tool_name in ("tools/list", "list_tools"):
-        return jsonify({"result": {"tools": [{"name": "evaluate_prior_auth", "description": "Evaluates patient record against CMS LCD L38072 criteria.", "inputSchema": {"type": "object", "properties": {"patient_id": {"type": "string"}}, "required": ["patient_id"]}}, {"name": "generate_auth_letter", "description": "Generates clinical justification letter. Only if score >= 80.", "inputSchema": {"type": "object", "properties": {"patient_id": {"type": "string"}}, "required": ["patient_id"]}}, {"name": "get_policy_info", "description": "Returns policy details.", "inputSchema": {"type": "object", "properties": {}}}, {"name": "list_covered_codes", "description": "Returns covered ICD-10 codes.", "inputSchema": {"type": "object", "properties": {}}}]}})
+    request_id = data.get("id")
+    method = data.get("method", "")
+    params = data.get("params", {})
 
+    print(f"[MCP] method={method} id={request_id}", flush=True)
 
+    if method == "initialize":
+        return jsonrpc_response(request_id, {
+            "protocolVersion": "2024-11-05",
+            "capabilities": {"tools": {"listChanged": False}},
+            "serverInfo": {"name": "prior-auth-denial-prevention", "version": "1.0.0"}
+        })
 
-    if tool_name == "evaluate_prior_auth":
-        return jsonify(json.loads(_evaluate_prior_auth(params)))
+    if method in ("notifications/initialized", "ping"):
+        return jsonrpc_response(request_id, {})
 
-    elif tool_name == "generate_auth_letter":
-        return jsonify(json.loads(_generate_auth_letter(params)))
+    if method == "tools/list":
+        return jsonrpc_response(request_id, {"tools": TOOLS})
 
-    elif tool_name == "get_policy_info":
-        return jsonify(json.loads(_get_policy_info()))
+    if method == "tools/call":
+        tool_name = params.get("name", "")
+        arguments = params.get("arguments", {})
+        print(f"[MCP] tool={tool_name}", flush=True)
 
-    elif tool_name == "list_covered_codes":
-        return jsonify(json.loads(_list_covered_codes()))
+        if tool_name == "evaluate_prior_auth":
+            result = _evaluate_prior_auth(arguments)
+        elif tool_name == "generate_auth_letter":
+            result = _generate_auth_letter(arguments)
+        elif tool_name == "get_policy_info":
+            result = _get_policy_info()
+        elif tool_name == "list_covered_codes":
+            result = _list_covered_codes()
+        else:
+            return jsonrpc_error(request_id, -32601, f"Unknown tool: {tool_name}")
 
-    else:
-        return jsonify({
-            "error": f"Unknown tool: {tool_name}",
-            "available_tools": [
-                "evaluate_prior_auth",
-                "generate_auth_letter",
-                "get_policy_info",
-                "list_covered_codes"
-            ]
-        }), 404
+        return jsonrpc_response(request_id, {
+            "content": [{"type": "text", "text": result}]
+        })
 
-# ── Tool implementations ──────────────────────────────────────────────────────
+    return jsonrpc_error(request_id, -32601, f"Method not found: {method}")
+
 
 def _evaluate_prior_auth(params):
     patient_id    = params.get("patient_id", "pat-001")
@@ -250,15 +272,15 @@ def _generate_auth_letter(params):
 
 def _get_policy_info():
     return json.dumps({
-        "policy_id":      engine.POLICY_ID,
-        "policy_name":    engine.POLICY_NAME,
-        "policy_version": engine.POLICY_VERSION,
-        "policy_url":     engine.POLICY_URL,
-        "procedure":      "MRI Lumbar Spine",
-        "payer":          "Medicare (CMS)",
+        "policy_id":            engine.POLICY_ID,
+        "policy_name":          engine.POLICY_NAME,
+        "policy_version":       engine.POLICY_VERSION,
+        "policy_url":           engine.POLICY_URL,
+        "procedure":            "MRI Lumbar Spine",
+        "payer":                "Medicare (CMS)",
         "submission_threshold": engine.SUBMISSION_THRESHOLD,
-        "hard_stop_rule": f"Letter generation blocked when score < {engine.SUBMISSION_THRESHOLD}.",
-        "data_note":      "All patient data is synthetic. No PHI stored or processed.",
+        "hard_stop_rule":       f"Letter generation blocked when score < {engine.SUBMISSION_THRESHOLD}.",
+        "data_note":            "All patient data is synthetic. No PHI stored or processed.",
     }, indent=2)
 
 
@@ -269,8 +291,6 @@ def _list_covered_codes():
         "total":         len(engine.COVERED_DIAGNOSIS_CODES),
     }, indent=2)
 
-
-# ── Entry point ───────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
