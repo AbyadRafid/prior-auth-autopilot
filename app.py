@@ -123,7 +123,7 @@ def mcp_execute():
     data = request.get_json()
     if not data:
         return jsonify({"error": "No JSON body provided"}), 400
-
+    print(f"INCOMING REQUEST: {json.dumps(data)}", flush=True)
     tool_name = data.get("tool") or data.get("name") or data.get("method", "")
     params = data.get("params") or data.get("arguments") or data.get("input") or {}
 
