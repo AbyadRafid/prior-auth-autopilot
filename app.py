@@ -6,17 +6,18 @@ JSON-RPC 2.0 MCP Server — Prompt Opinion compatible
 import json
 import os
 from flask import Flask, request, jsonify
-from dotenv import load_dotenv
 
 from criteria_engine import PriorAuthCriteriaEngine, CriterionStatus
 from fhir_client import FHIRClient
 from letter_generator import LetterGenerator
 
-load_dotenv()
-if not os.environ.get("ANTHROPIC_API_KEY"):
-    os.environ["ANTHROPIC_API_KEY"] = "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"
+# Set API key before anything else
+ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
+if not ANTHROPIC_API_KEY:
+    ANTHROPIC_API_KEY = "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"
+    os.environ["ANTHROPIC_API_KEY"] = ANTHROPIC_API_KEY
 
-app = Flask(__name__)
+app    = Flask(__name__)
 engine = PriorAuthCriteriaEngine()
 
 TOOLS = [
@@ -25,25 +26,18 @@ TOOLS = [
         "description": (
             "Evaluates a patient record against CMS LCD L38072 criteria "
             "for MRI Lumbar Spine prior authorization. Returns readiness "
-            "score, gap analysis, and required actions before submission."
+            "score, gap analysis, and required actions before submission. "
+            "Uses FHIR context headers automatically when called from Prompt Opinion."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "patient_id": {
                     "type": "string",
-                    "description": "The patient ID to evaluate"
-                },
-                "fhir_base_url": {
-                    "type": "string",
-                    "description": "FHIR server base URL (optional)"
-                },
-                "fhir_token": {
-                    "type": "string",
-                    "description": "FHIR bearer token (optional)"
+                    "description": "The patient ID to evaluate (optional if FHIR context headers are present)"
                 }
             },
-            "required": ["patient_id"]
+            "required": []
         }
     },
     {
@@ -51,86 +45,58 @@ TOOLS = [
         "description": (
             "Generates a clinical prior authorization justification letter "
             "using Claude AI. ONLY runs if readiness score >= 80. "
-            "Returns a hard stop with required actions if criteria not met."
+            "Returns a hard stop with required actions if criteria not met. "
+            "Uses FHIR context headers automatically when called from Prompt Opinion."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "patient_id": {
                     "type": "string",
-                    "description": "The patient ID"
-                },
-                "fhir_base_url": {
-                    "type": "string",
-                    "description": "FHIR server base URL (optional)"
-                },
-                "fhir_token": {
-                    "type": "string",
-                    "description": "FHIR bearer token (optional)"
+                    "description": "The patient ID (optional if FHIR context headers are present)"
                 }
             },
-            "required": ["patient_id"]
+            "required": []
         }
     },
     {
         "name": "get_policy_info",
-        "description": (
-            "Returns CMS LCD L38072 policy details including version, "
-            "source URL, and criteria summary for audit trail purposes."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {}
-        }
+        "description": "Returns CMS LCD L38072 policy details including version, source URL, and criteria summary for audit trail.",
+        "inputSchema": {"type": "object", "properties": {}}
     },
     {
         "name": "list_covered_codes",
-        "description": (
-            "Returns all ICD-10 diagnosis codes covered under CMS LCD L38072 "
-            "for MRI Lumbar Spine authorization."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {}
-        }
+        "description": "Returns all ICD-10 diagnosis codes covered under CMS LCD L38072 for MRI Lumbar Spine authorization.",
+        "inputSchema": {"type": "object", "properties": {}}
     }
 ]
 
 
 def jsonrpc_response(id, result):
-    return jsonify({
-        "jsonrpc": "2.0",
-        "id": id,
-        "result": result
-    })
-
+    return jsonify({"jsonrpc": "2.0", "id": id, "result": result})
 
 def jsonrpc_error(id, code, message):
-    return jsonify({
-        "jsonrpc": "2.0",
-        "id": id,
-        "error": {"code": code, "message": message}
-    })
+    return jsonify({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 
 
-# Health check
 @app.route("/", methods=["GET"])
 @app.route("/health", methods=["GET"])
 def health():
     return jsonify({
-        "status": "ok",
-        "service": "prior-auth-denial-prevention",
+        "status":   "ok",
+        "service":  "prior-auth-denial-prevention",
         "protocol": "JSON-RPC 2.0 / MCP",
-        "tools": [t["name"] for t in TOOLS]
+        "tools":    [t["name"] for t in TOOLS],
+        "api_key_configured": bool(os.environ.get("ANTHROPIC_API_KEY"))
     })
 
 
 @app.route("/mcp", methods=["GET"])
 def mcp_info():
     return jsonify({
-        "name": "prior-auth-denial-prevention",
-        "version": "1.0.0",
-        "protocol": "JSON-RPC 2.0",
+        "name":        "prior-auth-denial-prevention",
+        "version":     "1.0.0",
+        "protocol":    "JSON-RPC 2.0",
         "description": "Prior Authorization Denial Prevention Engine"
     })
 
@@ -142,24 +108,24 @@ def mcp_execute():
         return jsonrpc_error(None, -32700, "Parse error: no JSON body")
 
     request_id = data.get("id")
-    method = data.get("method", "")
-    params = data.get("params", {})
+    method     = data.get("method", "")
+    params     = data.get("params", {})
 
-    fhir_server_url = request.headers.get("X-FHIR-Server-URL", "")
-    fhir_token      = request.headers.get("X-FHIR-Access-Token", "")
-    patient_id      = request.headers.get("X-Patient-ID", "")
+    # Read FHIR context from headers (passed by Prompt Opinion platform)
+    fhir_base_url = request.headers.get("X-FHIR-Server-URL", "")
+    fhir_token    = request.headers.get("X-FHIR-Access-Token", "")
+    fhir_patient  = request.headers.get("X-Patient-ID", "")
 
     print(f"[MCP] method={method} id={request_id}", flush=True)
-    print(f"[DEBUG] API key present: {bool(os.environ.get('ANTHROPIC_API_KEY'))}", flush=True)
+    print(f"[MCP] FHIR patient from headers: '{fhir_patient}'", flush=True)
+    print(f"[MCP] API key configured: {bool(os.environ.get('ANTHROPIC_API_KEY'))}", flush=True)
 
     if method == "initialize":
         return jsonrpc_response(request_id, {
             "protocolVersion": "2024-11-05",
             "capabilities": {
                 "tools": {"listChanged": False},
-                "extensions": {
-                    "ai.promptopinion/fhir-context": {}
-                }
+                "extensions": {"ai.promptopinion/fhir-context": {}}
             },
             "serverInfo": {"name": "prior-auth-denial-prevention", "version": "1.0.0"}
         })
@@ -173,12 +139,12 @@ def mcp_execute():
     if method == "tools/call":
         tool_name = params.get("name", "")
         arguments = params.get("arguments", {})
-        print(f"[MCP] tool={tool_name}", flush=True)
+        print(f"[MCP] tool={tool_name} args={arguments}", flush=True)
 
         if tool_name == "evaluate_prior_auth":
-            result = _evaluate_prior_auth(arguments)
+            result = _evaluate_prior_auth(arguments, fhir_base_url, fhir_token, fhir_patient)
         elif tool_name == "generate_auth_letter":
-            result = _generate_auth_letter(arguments)
+            result = _generate_auth_letter(arguments, fhir_base_url, fhir_token, fhir_patient)
         elif tool_name == "get_policy_info":
             result = _get_policy_info()
         elif tool_name == "list_covered_codes":
@@ -193,16 +159,33 @@ def mcp_execute():
     return jsonrpc_error(request_id, -32601, f"Method not found: {method}")
 
 
-def _evaluate_prior_auth(params):
-    patient_id    = params.get("patient_id", "pat-001")
-    fhir_base_url = params.get("fhir_base_url", "")
-    fhir_token    = params.get("fhir_token", "")
+def _get_patient_id_and_fhir(arguments, fhir_base_url, fhir_token, fhir_patient):
+    """
+    Priority order for patient resolution:
+    1. FHIR context headers from Prompt Opinion (X-Patient-ID) — real platform patient
+    2. patient_id argument passed explicitly by the agent
+    3. Fall back to pat-001 for local testing
+    """
+    patient_id    = fhir_patient or arguments.get("patient_id", "pat-001")
+    fhir_base_url = fhir_base_url or arguments.get("fhir_base_url", "")
+    fhir_token    = fhir_token    or arguments.get("fhir_token", "")
+    return patient_id, fhir_base_url, fhir_token
+
+
+def _evaluate_prior_auth(arguments, fhir_base_url, fhir_token, fhir_patient):
+    patient_id, fhir_base_url, fhir_token = _get_patient_id_and_fhir(
+        arguments, fhir_base_url, fhir_token, fhir_patient)
+
+    print(f"[MCP] Evaluating patient_id={patient_id}", flush=True)
 
     try:
         fhir   = FHIRClient(fhir_base_url=fhir_base_url, fhir_token=fhir_token)
         record = fhir.get_patient_record(patient_id)
     except Exception as e:
         return json.dumps({"error": f"Failed to retrieve patient data: {str(e)}"})
+
+    if "error" in record:
+        return json.dumps({"error": record["error"], "patient_id": patient_id})
 
     try:
         decision = engine.evaluate(record)
@@ -257,16 +240,20 @@ def _evaluate_prior_auth(params):
     }, indent=2)
 
 
-def _generate_auth_letter(params):
-    patient_id    = params.get("patient_id", "pat-001")
-    fhir_base_url = params.get("fhir_base_url", "")
-    fhir_token    = params.get("fhir_token", "")
+def _generate_auth_letter(arguments, fhir_base_url, fhir_token, fhir_patient):
+    patient_id, fhir_base_url, fhir_token = _get_patient_id_and_fhir(
+        arguments, fhir_base_url, fhir_token, fhir_patient)
+
+    print(f"[MCP] Generating letter for patient_id={patient_id}", flush=True)
 
     try:
         fhir   = FHIRClient(fhir_base_url=fhir_base_url, fhir_token=fhir_token)
         record = fhir.get_patient_record(patient_id)
     except Exception as e:
         return json.dumps({"error": f"Failed to retrieve patient data: {str(e)}"})
+
+    if "error" in record:
+        return json.dumps({"error": record["error"], "patient_id": patient_id})
 
     try:
         decision = engine.evaluate(record)
@@ -307,4 +294,5 @@ def _list_covered_codes():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     print(f"Starting Prior Auth Denial Prevention Engine on port {port}...")
+    print(f"API key configured: {bool(os.environ.get('ANTHROPIC_API_KEY'))}")
     app.run(host="0.0.0.0", port=port)
