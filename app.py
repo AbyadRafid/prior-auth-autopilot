@@ -127,6 +127,10 @@ def mcp_execute():
     tool_name = data.get("tool") or data.get("name") or data.get("method", "")
     params = data.get("params") or data.get("arguments") or data.get("input") or {}
 
+    if tool_name in ("initialize", "ping", "notifications/initialized"):
+        return jsonify({"result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}, "serverInfo": {"name": "prior-auth-denial-prevention", "version": "1.0.0"}}})
+
+
     if tool_name == "evaluate_prior_auth":
         return jsonify(json.loads(_evaluate_prior_auth(params)))
 
