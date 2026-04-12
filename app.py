@@ -13,6 +13,8 @@ from fhir_client import FHIRClient
 from letter_generator import LetterGenerator
 
 load_dotenv()
+if not os.environ.get("ANTHROPIC_API_KEY"):
+    os.environ["ANTHROPIC_API_KEY"] = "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"
 
 app = Flask(__name__)
 engine = PriorAuthCriteriaEngine()
