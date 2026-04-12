@@ -129,6 +129,9 @@ def mcp_execute():
 
     if tool_name in ("initialize", "ping", "notifications/initialized"):
         return jsonify({"result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}, "serverInfo": {"name": "prior-auth-denial-prevention", "version": "1.0.0"}}})
+    if tool_name in ("tools/list", "list_tools"):
+        return jsonify({"result": {"tools": [{"name": "evaluate_prior_auth", "description": "Evaluates patient record against CMS LCD L38072 criteria.", "inputSchema": {"type": "object", "properties": {"patient_id": {"type": "string"}}, "required": ["patient_id"]}}, {"name": "generate_auth_letter", "description": "Generates clinical justification letter. Only if score >= 80.", "inputSchema": {"type": "object", "properties": {"patient_id": {"type": "string"}}, "required": ["patient_id"]}}, {"name": "get_policy_info", "description": "Returns policy details.", "inputSchema": {"type": "object", "properties": {}}}, {"name": "list_covered_codes", "description": "Returns covered ICD-10 codes.", "inputSchema": {"type": "object", "properties": {}}}]}})
+
 
 
     if tool_name == "evaluate_prior_auth":
