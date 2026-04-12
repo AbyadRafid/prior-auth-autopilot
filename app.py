@@ -148,6 +148,7 @@ def mcp_execute():
     patient_id      = request.headers.get("X-Patient-ID", "")
 
     print(f"[MCP] method={method} id={request_id}", flush=True)
+    print(f"[DEBUG] API key present: {bool(os.environ.get('ANTHROPIC_API_KEY'))}", flush=True)
 
     if method == "initialize":
         return jsonrpc_response(request_id, {
