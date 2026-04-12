@@ -143,12 +143,21 @@ def mcp_execute():
     method = data.get("method", "")
     params = data.get("params", {})
 
+    fhir_server_url = request.headers.get("X-FHIR-Server-URL", "")
+    fhir_token      = request.headers.get("X-FHIR-Access-Token", "")
+    patient_id      = request.headers.get("X-Patient-ID", "")
+
     print(f"[MCP] method={method} id={request_id}", flush=True)
 
     if method == "initialize":
         return jsonrpc_response(request_id, {
             "protocolVersion": "2024-11-05",
-            "capabilities": {"tools": {"listChanged": False}},
+            "capabilities": {
+                "tools": {"listChanged": False},
+                "extensions": {
+                    "ai.promptopinion/fhir-context": {}
+                }
+            },
             "serverInfo": {"name": "prior-auth-denial-prevention", "version": "1.0.0"}
         })
 
