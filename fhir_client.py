@@ -7,10 +7,10 @@ All data is synthetic — no PHI is used or stored.
 
 import requests
 import os
-from datetime import datetime
 
 
 class FHIRClient:
+
     def __init__(self, fhir_base_url: str = None, fhir_token: str = None):
         self.fhir_base_url = fhir_base_url or os.getenv("FHIR_BASE_URL", "")
         self.fhir_token    = fhir_token    or os.getenv("FHIR_TOKEN", "")
@@ -21,11 +21,19 @@ class FHIRClient:
         }
 
     def get_patient_record(self, patient_id: str) -> dict:
+        # Synthetic patients always take priority — never hit real FHIR server for these
+        synthetic_ids = ("pat-001", "patient-a", "pat-002", "pat-003")
+        if patient_id in synthetic_ids:
+            print(f"[FHIRClient] Using synthetic record for {patient_id}")
+            return self._get_synthetic_record(patient_id)
+
+        # Real FHIR server query (when platform passes token)
         if self.fhir_token and self.fhir_base_url:
             return self._fetch_from_fhir_server(patient_id)
-        else:
-            print("[FHIRClient] No token found — using synthetic record for local testing.")
-            return self._get_synthetic_record(patient_id)
+
+        # Local testing fallback
+        print("[FHIRClient] No token found — using synthetic record for local testing.")
+        return self._get_synthetic_record(patient_id)
 
     def _not_found_record(self, patient_id: str) -> dict:
         return {
@@ -43,7 +51,6 @@ class FHIRClient:
     def _fetch_from_fhir_server(self, patient_id: str) -> dict:
         print(f"[FHIRClient] Querying FHIR server for patient {patient_id}...")
 
-        # First verify patient exists
         try:
             url      = f"{self.fhir_base_url}/Patient/{patient_id}"
             response = requests.get(url, headers=self.headers, timeout=10)
@@ -52,16 +59,13 @@ class FHIRClient:
                 return self._not_found_record(patient_id)
             response.raise_for_status()
             patient_data = response.json()
-            names = patient_data.get("name", [])
+            names        = patient_data.get("name", [])
             patient_name = f"Patient {patient_id}"
             if names:
-                name   = names[0]
-                given  = " ".join(name.get("given", []))
-                family = name.get("family", "")
+                name         = names[0]
+                given        = " ".join(name.get("given", []))
+                family       = name.get("family", "")
                 patient_name = f"{given} {family}".strip()
-        except requests.exceptions.HTTPError as e:
-            print(f"[FHIRClient] HTTP error fetching patient: {e}")
-            return self._not_found_record(patient_id)
         except Exception as e:
             print(f"[FHIRClient] Error fetching patient: {e}")
             return self._not_found_record(patient_id)
@@ -78,31 +82,14 @@ class FHIRClient:
         record["prior_imaging"]         = self._get_prior_imaging(patient_id)
         return record
 
-    def _get_patient_name(self, patient_id: str) -> str:
-        try:
-            url      = f"{self.fhir_base_url}/Patient/{patient_id}"
-            response = requests.get(url, headers=self.headers, timeout=10)
-            response.raise_for_status()
-            data  = response.json()
-            names = data.get("name", [])
-            if names:
-                name   = names[0]
-                given  = " ".join(name.get("given", []))
-                family = name.get("family", "")
-                return f"{given} {family}".strip()
-        except Exception as e:
-            print(f"[FHIRClient] Could not fetch patient name: {e}")
-        return f"Patient {patient_id}"
-
     def _get_conditions(self, patient_id: str) -> list:
         try:
-            url    = f"{self.fhir_base_url}/Condition"
-            params = {"patient": patient_id, "clinical-status": "active"}
+            url      = f"{self.fhir_base_url}/Condition"
+            params   = {"patient": patient_id, "clinical-status": "active"}
             response = requests.get(url, headers=self.headers, params=params, timeout=10)
             response.raise_for_status()
-            bundle = response.json()
             conditions = []
-            for entry in bundle.get("entry", []):
+            for entry in response.json().get("entry", []):
                 resource = entry.get("resource", {})
                 code_obj = resource.get("code", {})
                 codings  = code_obj.get("coding", [])
@@ -128,21 +115,20 @@ class FHIRClient:
 
     def _get_conservative_therapy(self, patient_id: str) -> dict:
         try:
-            url    = f"{self.fhir_base_url}/ServiceRequest"
-            params = {"patient": patient_id, "category": "physical-therapy"}
+            url      = f"{self.fhir_base_url}/ServiceRequest"
+            params   = {"patient": patient_id, "category": "physical-therapy"}
             response = requests.get(url, headers=self.headers, params=params, timeout=10)
             response.raise_for_status()
-            bundle  = response.json()
-            entries = bundle.get("entry", [])
+            entries  = response.json().get("entry", [])
             if not entries:
                 return {}
             resource   = entries[0].get("resource", {})
             start_date = resource.get("authoredOn", "")
             enc_url    = f"{self.fhir_base_url}/Encounter"
             enc_params = {"patient": patient_id, "service-type": "physical-therapy"}
-            enc_response = requests.get(enc_url, headers=self.headers, params=enc_params, timeout=10)
-            enc_response.raise_for_status()
-            enc_entries = enc_response.json().get("entry", [])
+            enc_resp   = requests.get(enc_url, headers=self.headers, params=enc_params, timeout=10)
+            enc_resp.raise_for_status()
+            enc_entries = enc_resp.json().get("entry", [])
             end_date = ""
             outcome  = ""
             if enc_entries:
@@ -223,13 +209,12 @@ class FHIRClient:
 
     def _get_synthetic_record(self, patient_id: str) -> dict:
         """
-        Three synthetic patients for demonstration:
-        pat-001 — James R.   — 70/100 — blocked (ambiguous outcome + no neuro exam)
-        pat-002 — Sarah M.   — 90/100 — passes  (all criteria met)
-        pat-003 — Robert K.  — 20/100 — hard blocked (missing almost everything)
+        Three synthetic patients:
+        pat-001 — James R.  — 70/100  — blocked
+        pat-002 — Sarah M.  — 90/100  — passes, letter generated
+        pat-003 — Robert K. — 20/100  — hard blocked
         """
-        valid_ids = ("pat-001", "patient-a", "pat-002", "pat-003")
-        if patient_id not in valid_ids:
+        if patient_id not in ("pat-001", "patient-a", "pat-002", "pat-003"):
             return self._not_found_record(patient_id)
 
         if patient_id in ("pat-001", "patient-a"):
@@ -311,13 +296,11 @@ class FHIRClient:
                 }],
                 "conservative_therapy": {},
                 "neurological_findings": [],
-                "prior_imaging": [
-                    {
-                        "type":    "MRI Lumbar Spine",
-                        "date":    "2025-06-01",
-                        "fhir_id": "img-101",
-                    }
-                ],
+                "prior_imaging": [{
+                    "type":    "MRI Lumbar Spine",
+                    "date":    "2025-06-01",
+                    "fhir_id": "img-101",
+                }],
             }
 
 
