@@ -301,6 +301,6 @@ def _list_covered_codes():
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
-    print(f"Starting Prior Auth Denial Prevention Engine on port {port}...")
+    print(f"Starting Prior Auth Denial Prevention Engine v2 on port {port}...")
     print(f"API key configured: {bool(os.environ.get('ANTHROPIC_API_KEY'))}")
     app.run(host="0.0.0.0", port=port)
