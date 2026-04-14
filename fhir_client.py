@@ -27,11 +27,48 @@ class FHIRClient:
             print("[FHIRClient] No token found — using synthetic record for local testing.")
             return self._get_synthetic_record(patient_id)
 
+    def _not_found_record(self, patient_id: str) -> dict:
+        return {
+            "error":                f"Patient '{patient_id}' not found in FHIR server.",
+            "patient_id":           patient_id,
+            "patient_name":         "Unknown",
+            "procedure":            "MRI Lumbar Spine",
+            "payer":                "Medicare",
+            "conditions":           [],
+            "conservative_therapy": {},
+            "neurological_findings":[],
+            "prior_imaging":        [],
+        }
+
     def _fetch_from_fhir_server(self, patient_id: str) -> dict:
         print(f"[FHIRClient] Querying FHIR server for patient {patient_id}...")
+
+        # First verify patient exists
+        try:
+            url      = f"{self.fhir_base_url}/Patient/{patient_id}"
+            response = requests.get(url, headers=self.headers, timeout=10)
+            if response.status_code == 404:
+                print(f"[FHIRClient] Patient {patient_id} not found (404)")
+                return self._not_found_record(patient_id)
+            response.raise_for_status()
+            patient_data = response.json()
+            names = patient_data.get("name", [])
+            patient_name = f"Patient {patient_id}"
+            if names:
+                name   = names[0]
+                given  = " ".join(name.get("given", []))
+                family = name.get("family", "")
+                patient_name = f"{given} {family}".strip()
+        except requests.exceptions.HTTPError as e:
+            print(f"[FHIRClient] HTTP error fetching patient: {e}")
+            return self._not_found_record(patient_id)
+        except Exception as e:
+            print(f"[FHIRClient] Error fetching patient: {e}")
+            return self._not_found_record(patient_id)
+
         record = {
             "patient_id":   patient_id,
-            "patient_name": self._get_patient_name(patient_id),
+            "patient_name": patient_name,
             "procedure":    "MRI Lumbar Spine",
             "payer":        "Medicare",
         }
@@ -191,23 +228,10 @@ class FHIRClient:
         pat-002 — Sarah M.   — 90/100 — passes  (all criteria met)
         pat-003 — Robert K.  — 20/100 — hard blocked (missing almost everything)
         """
-
-        # Validate patient ID
         valid_ids = ("pat-001", "patient-a", "pat-002", "pat-003")
         if patient_id not in valid_ids:
-            return {
-                "error":                f"Patient ID '{patient_id}' not found in FHIR server.",
-                "patient_id":           patient_id,
-                "patient_name":         "Unknown",
-                "procedure":            "MRI Lumbar Spine",
-                "payer":                "Medicare",
-                "conditions":           [],
-                "conservative_therapy": {},
-                "neurological_findings":[],
-                "prior_imaging":        [],
-            }
+            return self._not_found_record(patient_id)
 
-        # Patient A — gaps present, submission blocked
         if patient_id in ("pat-001", "patient-a"):
             return {
                 "patient_id":   "pat-001",
@@ -233,7 +257,6 @@ class FHIRClient:
                 "prior_imaging":         [],
             }
 
-        # Patient B — all criteria met, letter generated
         if patient_id == "pat-002":
             return {
                 "patient_id":   "pat-002",
@@ -272,7 +295,6 @@ class FHIRClient:
                 "prior_imaging": [],
             }
 
-        # Patient C — almost nothing documented, hard blocked
         if patient_id == "pat-003":
             return {
                 "patient_id":   "pat-003",
@@ -301,7 +323,6 @@ class FHIRClient:
 
 if __name__ == "__main__":
     client = FHIRClient()
-
     for pid in ["pat-001", "pat-002", "pat-003", "xyz-invalid"]:
         print(f"\n--- {pid} ---")
         record = client.get_patient_record(pid)
