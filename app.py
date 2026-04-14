@@ -184,8 +184,12 @@ def _evaluate_prior_auth(arguments, fhir_base_url, fhir_token, fhir_patient):
     except Exception as e:
         return json.dumps({"error": f"Failed to retrieve patient data: {str(e)}"})
 
-    if "error" in record:
-        return json.dumps({"error": record["error"], "patient_id": patient_id})
+    if "error" in record or record.get("patient_name") == "Unknown":
+        return json.dumps({
+            "error": record.get("error", f"Patient '{patient_id}' not found."),
+            "patient_id": patient_id,
+            "valid_patients": ["pat-001 (James R.)", "pat-002 (Sarah M.)", "pat-003 (Robert K.)"]
+        })
 
     try:
         decision = engine.evaluate(record)
@@ -252,8 +256,12 @@ def _generate_auth_letter(arguments, fhir_base_url, fhir_token, fhir_patient):
     except Exception as e:
         return json.dumps({"error": f"Failed to retrieve patient data: {str(e)}"})
 
-    if "error" in record:
-        return json.dumps({"error": record["error"], "patient_id": patient_id})
+    if "error" in record or record.get("patient_name") == "Unknown":
+        return json.dumps({
+            "error": record.get("error", f"Patient '{patient_id}' not found."),
+            "patient_id": patient_id,
+            "valid_patients": ["pat-001 (James R.)", "pat-002 (Sarah M.)", "pat-003 (Robert K.)"]
+        })
 
     try:
         decision = engine.evaluate(record)
